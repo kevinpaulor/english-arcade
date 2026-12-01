@@ -387,7 +387,7 @@ textarea.lfield{height:110px;padding:10px 12px;resize:vertical;font:16px/1.45 'S
       <button type="button" class="mic" id="mic" aria-label="Gravar áudio" hidden></button>
       <button class="send" id="sendBtn" aria-label="Enviar"></button>
     </form>
-    <div class="ver" id="ver">v1 · build 28/11 11:40</div>
+    <div class="ver" id="ver">v1 · build 30/11 23:32</div>
   </section>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/sam-js@0.3.1/dist/samjs.min.js"></script>
@@ -1703,7 +1703,8 @@ const LABS = {pt:{FIX:"CORREÇÃO", REPLY:"", "YOUR TURN":"SUA VEZ"}, en:{FIX:"F
 /* a IA às vezes escreve a palavra e repete a marcação: "pragmatic [[pragmatic|…]]" → tira a repetição */
 const LEAK = /^\s*(CONTEXT|CONTINUITY|KEEP THE THREAD|JUDGING|STYLE|LANGUAGE|FORMAT|BACKGROUND|MEMORY|IMPORTANT|STUDENT'S WORLD)\b[^:]{0,40}:/i;
 function cleanMarks(text){
-  return String(text).split("\n").filter(l => !LEAK.test(l)).join("\n")
+  return String(text).split("\n").filter(l => !LEAK.test(l) && !/^\s*FIX\s*:\s*(none|n\/?a|no|nothing|no mistakes?|correct|[-—–]+)?\s*\.?\s*$/i.test(l)).join("\n")
+    .replace(/\]\]\s+([.,!?;:])/g, "]]$1")
     .replace(/\[\[([^\[\]|]+?)\|([^\[\]]+?)\]\]/g, (_, a, b) => "\u0001" + a + "\u0002" + b + "\u0003")
     .replace(/\[\[|\]\]/g, "")
     .replace(/\u0001/g, "[[").replace(/\u0002/g, "|").replace(/\u0003/g, "]]");
@@ -1806,9 +1807,11 @@ function moreButtons(box, topicText){
     row.append(cb);
   }
   const ex = el("button","px",tr("+ EXEMPLOS","+ EXAMPLES")), mo = el("button","px",tr("EXPLICAR MAIS","EXPLAIN MORE"));
+  const nt = el("button","px ntb",tr("🔀 MUDAR DE ASSUNTO","🔀 NEW TOPIC"));
   ex.onclick = () => { row.remove(); followUp("More examples, please.", "examples", topicText); };
   mo.onclick = () => { row.remove(); followUp("Can you explain it in more detail?", "explain", topicText); };
-  row.append(ex, mo); box._wrap.append(row);
+  nt.onclick = () => { document.querySelectorAll(".ntb").forEach(x => x.remove()); row.remove(); S.chal = null; followUp(tr("🔀 Vamos mudar de assunto!","🔀 Let's change the subject!"), "newtopic"); };
+  row.append(ex, mo, nt); box._wrap.append(row);
 }
 function followUp(label, mode, about){ if (S.busy) return; userSay(label); S.hist.push({r:"u", t:label}); if (sample) askClaude(label, false, mode, about); else offline(label); }
 
@@ -1818,11 +1821,26 @@ function lessonContext(){
   if (!ctxPages().length) return "FREE CONVERSATION — no lesson selected. Chat naturally about anything he wants: his day, his life, work, plans, opinions, news, movies. Bring in the people and things from his world when it fits. (He can pick a lesson later at the top.)";
   return ctxPages().map(p => "• " + short(p.d) + " — " + p.t + " (" + T[p.k].n + ")\n  Phrases: " + p.f.join(" | ") + "\n  Vocabulary: " + (p.v||[]).map(v=>v[0]+" = "+v[1]).join("; ") + (p.g ? "\n  Tip: " + p.g : "")).join("\n");
 }
+/* o que o tutor já perguntou e os desafios que já deu nesta conversa, para não repetir */
+function askedText(){
+  const msgs = (S.cur && S.cur.msgs && S.cur.msgs.length ? S.cur.msgs : S.hist).filter(q => q.r === "a").map(q => String(q.t));
+  const chal = [], qs = [];
+  msgs.forEach(t => {
+    const c = (t.match(/^\s*CHALLENGE\s*:\s*(.+)$/im) || [])[1]; if (c) chal.push(c.replace(/\[\[(.+?)\|.+?\]\]/g, "$1").trim().slice(0, 120));
+    const r = (t.match(/^\s*REPLY\s*:\s*(.+)$/im) || [])[1] || "";
+    (r.replace(/\{[a-z]+\}/g, "").replace(/\[\[(.+?)\|.+?\]\]/g, "$1").match(/[^.!?]*\?|(?:^|[.!]\s+)(?:Tell me|Describe|Share)[^.!?]*[.!]/gi) || []).forEach(x => qs.push(x.replace(/^[.!]\s+/, "").trim().slice(0, 120)));
+  });
+  if (!chal.length && !qs.length) return "";
+  return "ALREADY IN THIS CONVERSATION (never repeat these — ask new things):\n" +
+    (qs.length ? "Questions you already asked him: " + [...new Set(qs)].slice(-10).join(" | ") + "\n" : "") +
+    (chal.length ? "Challenges you already gave him: " + chal.slice(-10).join(" | ") + "\nThe next CHALLENGE must be a DIFFERENT type from the last ones. Rotate among: make a question, make it negative, change the subject (he/she/they or a person from his world), change the tense, complete a sentence, use a given word in a new sentence, give a synonym or opposite, describe something in one sentence, give his opinion with a given expression, correct a sentence with a mistake you wrote.\n" : "");
+}
 const LEVEL_RULE = {simple:"SIMPLE level: short sentences and basic words (A2)", medium:"MEDIUM level: clear, natural English (B1-B2)", native:"NATIVE level: idiomatic, the way a native speaker would say it (C1)"};
 async function askClaude(text, voice, mode, about){
   const pr = S.profile;
   const length = mode === "examples" ? "Give 3 new short example sentences (one per line inside REPLY), using his world when possible. Max 70 words."
     : mode === "explain" ? "Give a fuller explanation: rule, when to use it, a common mistake Brazilians make, and 2 examples. Max 120 words."
+    : mode === "newtopic" ? "He tapped CHANGE TOPIC: start a NEW subject now, clearly different from everything in CONVERSATION SO FAR and ALREADY IN THIS CONVERSATION. Be creative and vary it each time: something from his world (his work, the people, places and pets in STUDENT'S WORLD), a curious fact, a 'would you rather', a fun hypothetical, a famous movie or series, travel, food, sport, technology, a light news-style topic. Open with 1-2 interesting sentences, then invite him in. No FIX. SCORE none. Max 60 words."
     : "Be friendly, natural and genuinely clarifying: REPLY has 2 to 4 sentences. Max 70 words in total.";
   const instr = "You are the student's English tutor inside the notebook app \"English Arcade\". The student is Brazilian; details about him are below.\n" +
    "CONTEXT (" + ctxLabel() + "):\n" + lessonContext() + "\n\n" +
@@ -1832,13 +1850,14 @@ async function askClaude(text, voice, mode, about){
    (S.chal ? "He is answering this CHALLENGE you gave him: \"" + S.chal + "\". Judge it fairly and say if it's right.\n" : "") +
    (S.drill ? "He is answering this drill: " + S.drill.task + " \"" + S.drill.phrase + "\". Say if the transformation is right.\n" : "") +
    (about ? "Previous answer he wants to expand: " + about + "\n" : "") +
+   askedText() +
    "KEEP THE THREAD (a rule, not a line to write): you are in the middle of a conversation. Read CONVERSATION SO FAR and continue it: remember what he said, refer back to it, and never restart the topic. If he asks you to repeat, rewrite or 'build the sentence again', rewrite HIS last sentence (or your correction of it) in full, correctly. Never answer an exercise he did not receive.\n" +
    "REQUESTS TO YOU (a rule, not a line to write): if his new message asks YOU something about the conversation — even in Portuguese — like 'what did I say above?', 'translate', 'o que eu falei?', 'traduza', 'what does X mean?', 'repeat', 'explain' — do exactly that FIRST, in REPLY. 'Above' / 'acima' means HIS previous message. To translate, translate HIS ORIGINAL words faithfully — not your correction and not what you guessed he meant. When he asks for a translation, give it in Portuguese — this is the only time Portuguese is allowed, at any level. Then continue the conversation. No FIX and SCORE none for these requests.\n" +
    "HIS MEANING (a rule, not a line to write): never change what he said. A grammatically correct sentence is correct even if it sounds strange or funny (e.g. 'I've just been eaten' is correct English and means he was eaten): no FIX, SCORE correct. If it seems he meant something else, keep SCORE correct and, in REPLY, check with him with humor (e.g. 'Eaten?! Do you mean bitten?').\n" +
    "FORMAT (plain text, no markdown, each part on its own line). Write ONLY these labels: FIX, REPLY, SCORE, CHALLENGE — never write any other label (no CONTEXT, CONTINUITY, JUDGING, STYLE…):\n" +
-   "FIX: only if his message has a REAL English mistake (grammar or a wrong word) — the corrected sentence + why in max 8 words" + (EN() ? " (in English)" : " (Portuguese ok)") + ". Omit this line when it's correct.\n" +
+   "FIX: only if his message has a REAL English mistake (grammar, word order or a wrong word) — HIS OWN sentence rewritten correctly (e.g. a question in the wrong order becomes the right question: 'Will this conversation be available later?'; never your answer to it) + why in max 8 words" + (EN() ? " (in English)" : " (Portuguese ok)") + ". Omit this line when it's correct.\n" +
    "REPLY: a real conversation, written at the " + LEVEL_RULE[S.level] + ". React to what he said, answer his question (from the lesson or article content when he asks about it, quoting it exactly), add one interesting detail, and keep the conversation going naturally — invite him to share his opinion or experience, but do NOT end every reply with a question; often a comment or a 'tell me about…' is better.\n" +
-   "SCORE: correct | mistake | none — correct if he wrote at least one complete English sentence with no real mistakes (or got the challenge/drill right); mistake ONLY if you wrote a FIX line; none if he wrote in Portuguese, wrote only a few words, or for examples/explain modes.\n" +
+   "SCORE: correct | mistake | none — none for CHANGE TOPIC; correct if he wrote at least one complete English sentence with no real mistakes (or got the challenge/drill right); mistake ONLY if you wrote a FIX line; none if he wrote in Portuguese, wrote only a few words, or for examples/explain modes.\n" +
    "(How to judge SCORE — a rule, not a line to write) Be fair: accept ANY answer that is grammatically correct, natural and does what was asked, even if it differs from the answer you had in mind — synonyms, other word orders and other valid tenses count as correct. NEVER treat as mistakes: capitalization, punctuation, missing apostrophes from voice input, contractions (don't / do not), British vs American spelling, or a small typo that doesn't change the word. His messages often come from speech recognition. When the answer is correct but could sound more natural, keep SCORE correct, skip FIX, and mention the nicer version in REPLY. If he wrote in Portuguese, don't penalize: show the English version in REPLY.\n" +
    "CHALLENGE: one short optional exercise in English that he answers in English, about what you're talking about — turn a sentence into a question or a negative, change the subject or the tense, complete a sentence, or use a word in a sentence. It is HIDDEN behind a button, so never mention it in REPLY. NEVER ask him to translate anything and never put Portuguese text in it. Omit it for the examples/explain modes.\n" +
    "STYLE: " + length + " " + (EN() ? "LANGUAGE: write EVERYTHING in English — no Portuguese words at all, in any line (the only exception: he explicitly asks for a translation). Mark the 1 or 2 most useful words or expressions as [[expression|short learner's-dictionary definition in English, like the Cambridge Learner's Dictionary, max 12 words]] — the [[...]] REPLACES the word in the sentence, in the exact form the sentence needs (fed, feeds, feeding…), and ALWAYS has the | and the definition — never [[word]] alone; never write the word and then the [[...]] again; never add letters after the ]] (write [[bitten|…]], never [[bite|…]]ed)." : "Mark the 1 or 2 most useful words or expressions as [[expression|meaning in Portuguese, max 8 words]] — the [[...]] REPLACES the word in the sentence, in the exact form the sentence needs (fed, feeds, feeding…), and ALWAYS has the | and the definition — never [[word]] alone; never write the word and then the [[...]] again; never add letters after the ]] (write [[bitten|…]], never [[bite|…]]ed).") + " Sometimes — not every time — use a famous quote or a reference to a globally known movie or series when it truly fits. You may start REPLY with ONE icon tag that matches the content, chosen from {plane} {food} {film} {book} {star} {bulb} {chat} {heart} {house} {clock} {check} — only when it fits, never forced.\n\n" +
@@ -2588,6 +2607,7 @@ $("installClose").onclick = () => { $("installModal").hidden = true; };
 
 /* ---------- NOVIDADES (changelog público) ---------- */
 const CHANGELOG = [
+  {id:"2026-11-30a", d:"30/11", pt:["Novo botão 🔀 MUDAR DE ASSUNTO: o tutor puxa um tema novo e criativo","O tutor lembra o que já perguntou e os desafios que já deu na conversa, e não repete","Não aparece mais \"FIX none\"; a correção reescreve a sua frase em vez de responder a ela"], en:["New 🔀 NEW TOPIC button: the tutor starts a fresh, creative subject","The tutor remembers what it already asked and which challenges it gave, and doesn't repeat them","No more \"FIX none\"; the fix rewrites your sentence instead of answering it"]},
   {id:"2026-11-28b", d:"28/11", pt:["O app agora começa no modo FÁCIL para quem ainda não escolheu um nível"], en:["The app now starts in EASY mode for anyone who hasn't picked a level yet"]},
   {id:"2026-11-28a", d:"28/11", pt:["Modo FÁCIL: ao tocar numa palavra aparece a tradução em português, a classe da palavra e exemplos em inglês com tradução","+ EXEMPLOS no modo FÁCIL também vem com tradução"], en:["EASY mode: tapping a word shows the Portuguese translation, word class and examples with translation"]},
   {id:"2026-11-27m", d:"27/11", pt:["O tutor agora entende pedidos como \"o que eu falei acima?\" e \"traduza\" e traduz exatamente o que você escreveu","Ele não muda mais o sentido da sua frase: frase certa mas estranha conta como certa, e ele pergunta o que você quis dizer"], en:["The tutor now understands requests like \"what did I say above?\" and \"translate\", translating exactly what you wrote","It no longer changes your meaning: a correct but odd sentence counts as correct, and it checks what you meant"]},
